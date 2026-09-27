@@ -36,6 +36,10 @@ import {
 } from "@omniroute/open-sse/services/antigravityProjectPersistence.ts";
 import { runWithProxyContext } from "@omniroute/open-sse/utils/proxyFetch.ts";
 import { isUmansConnection } from "@omniroute/open-sse/services/umansConnection.ts";
+import {
+  GEMINI_CLI_PROVIDERS,
+  isGeminiCliProvider,
+} from "@omniroute/open-sse/services/geminiCliQuotaTier.ts";
 import { onUsageRecorded } from "./usageEvents";
 import {
   isRecord,
@@ -164,12 +168,17 @@ function hasRetrieveUserQuotaSource(
   });
 }
 
-function sanitizeProviderLimitsCacheForConnection(
+/** Providers whose cached quota keys are rewritten/filtered by quotaNormalize. */
+function isQuotaKeySanitizedProvider(provider: string | null | undefined): boolean {
+  return provider === "antigravity" || provider === "agy" || isGeminiCliProvider(provider);
+}
+
+export function sanitizeProviderLimitsCacheForConnection(
   connection: ProviderConnectionLike | null | undefined,
   entry: ProviderLimitsCacheEntry | null
 ): ProviderLimitsCacheEntry | null {
   if (!connection || !entry || !entry.quotas) return entry;
-  if (connection.provider !== "antigravity" && connection.provider !== "agy") return entry;
+  if (!isQuotaKeySanitizedProvider(connection.provider)) return entry;
 
   const sanitizedQuotas = normalizeUsageQuotasForProvider(connection.provider, entry.quotas);
   return sanitizedQuotas === entry.quotas ? entry : { ...entry, quotas: sanitizedQuotas };
@@ -180,7 +189,7 @@ function shouldRefreshProviderLimitsCache(
   cache: ProviderLimitsCacheEntry | undefined
 ): boolean {
   if (!cache?.quotas) return true;
-  if (connection.provider !== "antigravity" && connection.provider !== "agy") return false;
+  if (!isQuotaKeySanitizedProvider(connection.provider)) return false;
 
   return (
     !hasRetrieveUserQuotaSource(connection.provider, cache) ||
@@ -814,28 +823,27 @@ export async function getSanitizedCachedProviderLimitsMap(): Promise<
   Record<string, ProviderLimitsCacheEntry>
 > {
   const caches = getAllProviderLimitsCache();
-  // Sanitization only rewrites Antigravity/agy quota keys; every other provider's cache
+  // Sanitization only rewrites Antigravity/agy/Gemini CLI quota keys; every other provider's cache
   // entry is returned untouched (see sanitizeProviderLimitsCacheForConnection). The
   // dashboard polls this on an auto-refresh interval, so avoid the unconditional
   // `SELECT * FROM provider_connections` + per-row credential decryption that the
   // previous implementation paid on every poll: skip the scan entirely when nothing is
-  // cached, and otherwise fetch ONLY the Antigravity/agy connections. For any other
+  // cached, and otherwise fetch ONLY the Antigravity/agy/Gemini CLI connections. For any other
   // provider, byId.get(id) is undefined and the entry is returned verbatim — identical
   // output to scanning every active connection, but without decrypting unrelated keys.
   // (LEDGER-2 / #3821-review)
   const connectionIds = Object.keys(caches);
   if (connectionIds.length === 0) return {};
 
-  const sanitizableConnections = [
-    ...((await getProviderConnections({
-      isActive: true,
-      provider: "antigravity",
-    })) as unknown as ProviderConnectionLike[]),
-    ...((await getProviderConnections({
-      isActive: true,
-      provider: "agy",
-    })) as unknown as ProviderConnectionLike[]),
-  ];
+  const sanitizableConnections: ProviderConnectionLike[] = [];
+  for (const provider of ["antigravity", "agy", ...GEMINI_CLI_PROVIDERS]) {
+    sanitizableConnections.push(
+      ...((await getProviderConnections({
+        isActive: true,
+        provider,
+      })) as unknown as ProviderConnectionLike[])
+    );
+  }
   if (sanitizableConnections.length === 0) {
     // No connection can change the cache → return the raw entries unchanged.
     return { ...caches };

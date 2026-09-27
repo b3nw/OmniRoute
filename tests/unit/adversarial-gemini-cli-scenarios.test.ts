@@ -513,19 +513,26 @@ test("Scenario 4: Quota Payload Parsing - Valid, Fractional, and Snake_Case Buck
   assert.equal(snap.models["gemini-3-flash"].remainingFraction, 0.75);
   assert.equal(snap.models["gemini-2.5-pro"].remainingFraction, 0.5);
 
+  // Quotas are grouped by shared model tier, never per model.
+  assert.deepEqual(Object.keys(snap.quotas).sort(), ["gemini_cli_flash", "gemini_cli_pro"]);
+  assert.equal(snap.quotas["gemini-3-flash"], undefined);
+  assert.equal(snap.quotas["gemini-2.5-pro"], undefined);
+
   // Check quota structure for PRO (1500 total)
-  const qFlash = snap.quotas["gemini-3-flash"];
+  const qFlash = snap.quotas["gemini_cli_flash"];
   assert.equal(qFlash.total, 1500);
   assert.equal(qFlash.remaining, 1125); // 1500 * 0.75
   assert.equal(qFlash.used, 375); // 1500 - 1125
   assert.equal(qFlash.remainingPercentage, 75);
   assert.equal(qFlash.fractionReported, true);
+  assert.equal(qFlash.displayName, "Gemini Flash Models");
 
-  const qPro = snap.quotas["gemini-2.5-pro"];
+  const qPro = snap.quotas["gemini_cli_pro"];
   assert.equal(qPro.total, 1500);
   assert.equal(qPro.remaining, 750); // 1500 * 0.5
   assert.equal(qPro.used, 750);
   assert.equal(qPro.remainingPercentage, 50);
+  assert.equal(qPro.displayName, "Gemini Pro Models");
 });
 
 test("Scenario 4: Quota Payload Parsing - Adversarially Corrupted & Boundary Payloads", () => {
@@ -535,9 +542,10 @@ test("Scenario 4: Quota Payload Parsing - Adversarially Corrupted & Boundary Pay
   };
   const snapA = parseGeminiCliQuotaResponse(negPayload, "FREE");
   assert.equal(snapA.models["gemini-3-flash"].remainingFraction, 0);
-  assert.equal(snapA.quotas["gemini-3-flash"].remaining, 0);
-  assert.equal(snapA.quotas["gemini-3-flash"].used, 1000);
-  assert.equal(snapA.quotas["gemini-3-flash"].remainingPercentage, 0);
+  assert.equal(snapA.quotas["gemini-3-flash"], undefined);
+  assert.equal(snapA.quotas["gemini_cli_flash"].remaining, 0);
+  assert.equal(snapA.quotas["gemini_cli_flash"].used, 1000);
+  assert.equal(snapA.quotas["gemini_cli_flash"].remainingPercentage, 0);
 
   // Case B: Overflow remaining fraction (> 1.0) -> clamped to 1.0
   const overflowPayload: GeminiCliQuotaResponse = {
@@ -545,9 +553,9 @@ test("Scenario 4: Quota Payload Parsing - Adversarially Corrupted & Boundary Pay
   };
   const snapB = parseGeminiCliQuotaResponse(overflowPayload, "ULTRA");
   assert.equal(snapB.models["gemini-3-flash"].remainingFraction, 1.0);
-  assert.equal(snapB.quotas["gemini-3-flash"].remaining, 2000);
-  assert.equal(snapB.quotas["gemini-3-flash"].used, 0);
-  assert.equal(snapB.quotas["gemini-3-flash"].remainingPercentage, 100);
+  assert.equal(snapB.quotas["gemini_cli_flash"].remaining, 2000);
+  assert.equal(snapB.quotas["gemini_cli_flash"].used, 0);
+  assert.equal(snapB.quotas["gemini_cli_flash"].remainingPercentage, 100);
 
   // Case C: Missing remainingFraction -> defaults to 1.0
   const missingFracPayload: GeminiCliQuotaResponse = {
@@ -555,7 +563,7 @@ test("Scenario 4: Quota Payload Parsing - Adversarially Corrupted & Boundary Pay
   };
   const snapC = parseGeminiCliQuotaResponse(missingFracPayload, "PRO");
   assert.equal(snapC.models["gemini-3-flash"].remainingFraction, 1.0);
-  assert.equal(snapC.quotas["gemini-3-flash"].fractionReported, false);
+  assert.equal(snapC.quotas["gemini_cli_flash"].fractionReported, false);
 
   // Case D: Empty / malformed buckets (missing modelId or empty bucket objects)
   const malformedPayload: GeminiCliQuotaResponse = {
